@@ -1,7 +1,8 @@
 
-
 import { useEffect, useState } from "react";
 import "./App.css";
+
+const API_URL = "https://briefready-api-rt7s.onrender.com";
 
 const example =
   "Build a modern website for my clothing business. It should have a simple design and be completed ASAP. I will provide the product photos.";
@@ -50,18 +51,15 @@ export default function App() {
     setLoading(true);
 
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/analyse",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            text: request
-          })
-        }
-      );
+      const response = await fetch(`${API_URL}/analyse`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          text: request
+        })
+      });
 
       if (!response.ok) {
         throw new Error("Backend analysis failed.");
@@ -111,7 +109,7 @@ All unclear or missing items must be confirmed with the client.`;
       console.error("Analysis error:", error);
 
       alert(
-        "Could not connect to BriefReady. Make sure your backend is running on port 8000."
+        "Could not connect to BriefReady server. Please try again."
       );
     } finally {
       setLoading(false);
@@ -139,9 +137,7 @@ All unclear or missing items must be confirmed with the client.`;
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      alert(
-        "Copy was unavailable. Please select and copy the text manually."
-      );
+      alert("Copy unavailable. Please copy the text manually.");
     }
   }
 
@@ -170,7 +166,7 @@ All unclear or missing items must be confirmed with the client.`;
 
         <div className="top-right">
           <span className="status-dot"></span>
-          Local workspace
+          Workspace
           <span className="version">BETA · 01</span>
         </div>
       </header>
@@ -558,5 +554,3 @@ function ResultCard({ title, count, type, items }) {
     </div>
   );
 }
-
-
