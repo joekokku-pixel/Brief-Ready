@@ -1,96 +1,26 @@
-
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-import re
+
+from analysis_engine import analyse_request, format_brief
+from exports import make_pdf, make_docx
 
 app = FastAPI(title="BriefReady API")
+SITE = Path(__file__).resolve().parent / "site"
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 class RequestInput(BaseModel):
     text: str
 
 
-VAGUE_WORDS = [
-    "modern", "simple", "quickly", "asap",
-    "professional", "attractive", "beautiful",
-    "user-friendly", "easy to use", "intuitive",
-    "affordable", "soon", "high quality"
-]
-
-
-def analyse_request(original):
-    sentences = [
-        s.strip() for s in re.split(r'(?<=[.!?])\s+|\n+', original)
-        if s.strip()
-    ]
-
-    confirmed = []
-    unclear = []
-
-    for sentence in sentences:
-        found = [
-            word for word in VAGUE_WORDS
-            if word in sentence.lower()
-        ]
-
-        if found:
-            unclear.append({
-                "text": sentence,
-                "evidence": sentence,
-                "reason": "Vague wording: " + ", ".join(found)
-            })
-        else:
-            confirmed.append({
-                "text": sentence,
-                "evidence": sentence
-            })
-
-    lower = original.lower()
-
-    checks = [
-        (["deadline", "by ", "before ", "asap"],
-         "What is the exact project deadline?"),
-        (["page", "pages", "website"],
-         "How many pages are required?"),
-        (["content", "text", "copy"],
-         "Who will provide the written content?"),
-        (["feature", "payment", "booking", "login", "cart"],
-         "What specific features are required?"),
-        (["budget", "₹", "$"],
-         "What is the expected project budget?"),
-        (["complete", "deliverable", "approval"],
-         "What defines successful completion?")
-    ]
-
-    missing = [
-        question for keywords, question in checks
-        if not any(word in lower for word in keywords)
-    ]
-
-    questions = [
-        f'Could you clarify: "{item["text"]}"?'
-        for item in unclear
-    ] + missing
-
-    return {
-        "original_text": original,
-        "confirmed": confirmed,
-        "unclear": unclear,
-        "missing": missing,
-        "questions": questions,
-        "mode": "DEMO"
-    }
-
-
 @app.get("/")
 def home():
+    if (SITE / "index.html").is_file():
+        return FileResponse(SITE / "index.html")
     return {"message": "BriefReady API is running"}
 
 
@@ -99,48 +29,44 @@ def health():
     return {"status": "healthy"}
 
 
+def validate_request(text):
+    original = text.strip()
+    if not original:
+        return None, "Please enter a project request."
+    if len(original) > 10000:
+        return None, "Request is too long."
+    return original, None
+
+
 @app.post("/analyse")
 def analyse(data: RequestInput):
-    original = data.text.strip()
-
-    if not original:
-        return {"error": "Please enter a project request."}
-
-    if len(original) > 10000:
-        return {"error": "Request is too long."}
-
+    original, error = validate_request(data.text)
+    if error:
+        return {"error": error}
     return analyse_request(original)
 
 
 @app.post("/generate-brief")
 def generate_brief(data: RequestInput):
-    original = data.text.strip()
-
-    if not original:
-        return {"error": "Please enter a project request."}
-
+    original, error = validate_request(data.text)
+    if error:
+        return {"error": error}
     result = analyse_request(original)
+    return {**result, "brief": format_brief(result)}
 
-    brief = "PROJECT BRIEF\n\n"
-    brief += "ORIGINAL REQUEST\n" + original + "\n\n"
 
-    brief += "CONFIRMED REQUIREMENTS\n"
-    for item in result["confirmed"]:
-        brief += "- " + item["text"] + "\n"
+@app.post("/export/{format_name}")
+def export_brief(format_name: str, data: RequestInput):
+    if format_name not in ("pdf", "docx"):
+        raise HTTPException(status_code=404, detail="Unknown export format.")
+    if not data.text.strip() or len(data.text) > 50000:
+        raise HTTPException(status_code=400, detail="Brief must contain 1 to 50000 characters.")
+    content = make_pdf(data.text) if format_name == "pdf" else make_docx(data.text)
+    media = "application/pdf" if format_name == "pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    return Response(content, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="briefready-brief.{format_name}"'})
 
-    brief += "\nUNCLEAR REQUIREMENTS\n"
-    for item in result["unclear"]:
-        brief += "- " + item["text"] + "\n"
 
-    brief += "\nMISSING INFORMATION\n"
-    for item in result["missing"]:
-        brief += "- " + item + "\n"
-
-    brief += "\nCLIENT QUESTIONS\n"
-    for question in result["questions"]:
-        brief += "- " + question + "\n"
-
-    return {
-        **result,
-        "brief": brief
-    }
+# Register after the API routes so the web app and API share one public URL.
+if SITE.is_dir():
+    app.mount("/", StaticFiles(directory=SITE, html=True), name="site")
